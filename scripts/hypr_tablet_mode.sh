@@ -11,7 +11,7 @@ if [[ ! -r "$EC" ]]; then
     modprobe ec_sys write_support=1
 fi
 
-USER_NAME="${SUDO_USER:-tuanminh}"
+USER_NAME="${SUDO_USER:-${USER}}"
 USER_UID=$(id -u "$USER_NAME")
 export XDG_RUNTIME_DIR="/run/user/$USER_UID"
 

@@ -1,0 +1,140 @@
+# `hp-wmi` & Battery Charge Limit Notes — HP ENVY x360 13-bf0xxx (`8A28`)
+
+- **Hardware**: HP ENVY x360 2-in-1 Laptop 13-bf0xxx · Board `8A28` · `chassis_type=31` (Convertible)
+- **CPU**: Intel Core i5-1230U (Alder Lake-UP4, `Family 6, Model 154, Stepping 4`)
+- **Firmware / Kernel**: BIOS `F.37` · Linux `7.3.6-arch1-1-surface`
+- **Target upstream file**: `drivers/platform/x86/hp/hp-wmi.c`
+- **Related empirical audit**: [re_thermal_power_wmi.md](../re_thermal_power_wmi.md)
+
+These are **reference patch notes** (not yet compiled, tested, or submitted upstream). Dump and inspect the `8A28` ACPI DSDT/SSDT (`WMAA`/`WQxx` handlers for `0x4c`, `0x20008/0x11`, and `0x20001`) before sending any patch to `platform-driver-x86`.
+
+---
+
+## 1. `platform_profile: Failed to get profile for handler hp-wmi` (`-EINVAL`)
+
+### Root Cause
+On Linux `7.3.6-arch1-1-surface`, board `8A28` matches none of the Omen/Victus DMI tables (`hp_wmi_feature_boards`, `omen_thermal_profile_boards`, `victus_thermal_profile_boards`). Probe falls through to the legacy consumer `HPWMI_THERMAL_PROFILE_QUERY (0x4c)` path in `thermal_profile_setup()` (inlined into `hp_wmi_bios_setup()`):
+
+1. `tp = hp_wmi_read_int(HPWMI_THERMAL_PROFILE_QUERY /* 0x4c */);`
+   - Only rejects **negative** return values (`if (tp < 0) return tp;`).
+   - It never checks whether `tp` is a valid legacy thermal profile value (`0..3`).
+   - It then writes that exact raw integer back with `HPWMI_WRITE` (`2`) and registers `hp_wmi_platform_profile_ops` via `devm_platform_profile_register()`.
+2. `hp_wmi_platform_profile_probe()` unconditionally advertises `cool`, `quiet`, `balanced`, `performance`.
+3. `hp_wmi_platform_profile_get()` queries `0x4c` again and maps only:
+   - `0` → `PLATFORM_PROFILE_PERFORMANCE`
+   - `1` → `PLATFORM_PROFILE_BALANCED`
+   - `2` → `PLATFORM_PROFILE_COOL`
+   - `3` → `PLATFORM_PROFILE_QUIET`
+   - **Any `tp > 3` (or positive HP WMI BIOS error `ret > 0`) returns `-EINVAL` (`-22`).**
+
+Live result on `8A28`:
+- `/sys/class/platform-profile/platform-profile-0/choices` shows `cool quiet balanced performance`.
+- Reading `/sys/firmware/acpi/platform_profile` (or `platform-profile-0/profile`) fails with `Invalid argument` and logs `platform_profile: Failed to get profile for handler hp-wmi`.
+
+### Upstream Context
+Recent upstream `platform/x86: hp-wmi` discussion (kernel `6.14+` regressions and newer OmniBook/Omen/Victus patches) covers three recurring themes:
+- Dynamic probing / stopping blind registration of unsupported thermal profiles when `0x4c` is missing or errors.
+- Firmware returning packed 32-bit values with status flags in upper bits (where masking the lower byte may recover the valid profile index — **must be confirmed via DSDT on `8A28` before masking**).
+- DMI board-ID tables / quirk lists for boards whose firmware diverges from generic `0x4c` semantics.
+
+### Reference Patch (Validate `tp <= 3` Before Registering)
+In `drivers/platform/x86/hp/hp-wmi.c`, inside the legacy fallback branch of `thermal_profile_setup()`:
+
+```diff
+ 	} else {
+ 		tp = hp_wmi_read_int(HPWMI_THERMAL_PROFILE_QUERY);
+-		if (tp < 0)
++		/*
++		 * Only register the legacy platform_profile handler when
++		 * firmware reports a value accepted by
++		 * hp_wmi_platform_profile_get() (0=perf, 1=bal, 2=cool, 3=quiet).
++		 * Non-gaming boards such as HP ENVY x360 13-bf0xxx (8A28) can
++		 * return non-negative values > 3 (or fail subsequent reads) and
++		 * spam -EINVAL on every platform_profile read.
++		 */
++		if (tp < 0 || tp > 3)
+ 			return 0;
+```
+
+*(Illustrative pseudodiff; verify exact surrounding lines, helper function name, and enum constants such as `HP_THERMAL_PROFILE_QUIET` against the exact kernel tree being patched.)*
+
+**Additional validation to verify after ACPI dump:**
+- Confirm whether `0x4c` on `8A28` returns a value `> 3`, a packed status word whose low byte is valid (`tp & 0xff`), or changes to a positive WMI error code post-init.
+- On `8A28`, thermal and power management already works natively via Intel DTT/IPF (`INTC1041:00`, `proc_thermal_pci`, `workload_request`, and `thermald --adaptive`). Skipping broken legacy `hp-wmi` `platform_profile` registration is preferable unless DSDT proves `0x4c` maps to working `{0, 1, 2, 3}` thermal modes.
+- **Note**: If `tp` happens to be valid at probe time and only fails later with a positive BIOS error code, `tp < 0 || tp > 3` alone will not prevent registration; a DMI quirk entry would then be needed.
+
+---
+
+## 2. Unconditional `hwmon` (`0x20008 / 0x11`) Registration on Non-Gaming Boards
+
+### Live Symptoms on `8A28`
+`/sys/devices/platform/hp-wmi/hwmon/hwmon9` (`name=hp`) exposes:
+- `fan1_input = 0`
+- `fan2_input = 0`
+- `pwm1_enable = 2` (driver-cached default `data->pwm_mode = 2`)
+
+Both fans read `0` even when spinning. Writing `pwm1_enable=1` returns `-EOPNOTSUPP`; writing `0` or `2` sends gaming command `0x20008 / 0x27` and must **not** be used on an Envy x360.
+
+### Root Cause
+1. `hp_wmi_bios_setup()` calls `hp_wmi_hwmon_init()` / `devm_hwmon_device_register_with_info(..., "hp", ...)` unconditionally, even when `active_board_params == NULL` and the board is neither Omen nor Victus.
+2. `hp_wmi_hwmon_is_visible()` exposes `fan1_input` and `fan2_input` whenever `hp_wmi_perform_query(0x11 /* HPWMI_FAN_SPEED_GET_QUERY */, 0x20008 /* HPWMI_GM */, &ch, 1, 4)` returns `0` — even if firmware returns an all-zero or `< 4`-byte buffer (which `hp_wmi_perform_query()` zero-pads).
+3. `pwm1_enable` is unconditionally visible (`0644`) and reads back the software-cached `data->pwm_mode = 2`.
+
+### Should `hwmon` Skip Gaming `0x20008 / 0x11` Registration on Non-Gaming Boards?
+- **Yes for fan write / `pwm1_enable` control**, and **cautiously for `fan*_input`**:
+  - Gating the entire `hp_wmi_hwmon_init()` strictly on `active_board_params != NULL || is_omen_thermal_profile() || is_victus_thermal_profile() || is_victus_s_board` cleanly eliminates bogus `0 RPM` fans and unsafe `0x20008 / 0x27` `pwm1_enable` writes on consumer Envy/Pavilion boards like `8A28`.
+  - **Upstream caveat**: Check whether any unlisted consumer/workstation HP boards currently return *real* non-zero RPMs via `0x20008 / 0x11` before hard-gating `hwmon` registration globally. If upstream prefers preserving existing working read-only fan sensors:
+    1. Gate `pwm1_enable` visibility on known gaming boards (`is_omen_thermal_profile() || is_victus_thermal_profile() || is_victus_s_board || active_board_params != NULL`).
+    2. Gate `0x20008 / 0x11` fan queries on gaming boards, **or** skip registration via a non-gaming DMI quirk when DSDT confirms `0x20008 / 0x11` is stubbed on `8A28` (returning zero/short payload).
+
+### Reference Guard Sketch
+```c
+/* Option A (strict gaming gate — safest if confirmed no unlisted boards rely on it): */
+if (active_board_params || is_omen_thermal_profile() ||
+    is_victus_thermal_profile() || is_victus_s_board) {
+	err = hp_wmi_hwmon_init();
+	if (err)
+		return err;
+}
+
+/* Option B (conservative — keep read-only fans on working boards, drop bogus 8A28):
+ *   - Require known gaming board for pwm1_enable visibility/write (0x20008/0x27).
+ *   - Verify non-stub response / add 8A28 quirk to skip 0x20008/0x11.
+ */
+```
+
+---
+
+## 3. Do Not Blacklist `hp_wmi` Permanently
+Blacklisting `hp_wmi` silences the `platform_profile` and `event_id 0x20001` (`131073`) messages, but disables HP WMI hotkeys, rfkill/wireless event handling, camera shutter switch (`SW_CAMERA_LENS_COVER`), and `/sys/devices/platform/hp-wmi/tablet`.
+
+---
+
+## 4. Battery Charge Limit — BIOS `F.37` & `hp-charge-limit-rs`
+
+### Live `BAT1` State on `8A28`
+- Model: `PABAS0241231` (Li-ion)
+- Capacity: `54.60 Wh / 66.52 Wh` (**82.1% health**), `cycle_count=0` (unreported by EC)
+- No native Linux sysfs threshold node (`/sys/class/power_supply/BAT1/charge_control_end_threshold` is absent).
+
+### BIOS `F.37` — Battery Care Function vs Adaptive Battery Optimizer
+- Consumer HP ENVY x360 models (including `13-bf0xxx` / `8A28` on `F.3x`/`F.37`) generally do **not** provide the business-line (EliteBook/ProBook/ZBook) manual 80% **Battery Care Function / Battery Health Manager** toggle.
+- Instead, HP documents **Adaptive Battery Optimizer** under **F10 BIOS Setup → Configuration**: an automated firmware feature that monitors battery temperature, charging patterns, and time at high state-of-charge, dynamically lowering effective charge limits when needed.
+- **How to verify on this laptop** (BIOS menu labels vary by sub-revision):
+  1. Press **F10** at boot → **Configuration** → check for *Adaptive Battery Optimizer* (or *Battery Care Function* if present).
+  2. Press **Esc → F2** (**HP PC Diagnostics UEFI**) → **Power → Battery → Run Once → Battery Details** → check status:
+     - *Enabled/Not Activated* (on in BIOS; wear trigger not yet active)
+     - *Enabled/Activated* (actively limiting charge parameters)
+     - *Disabled/Not Activated*
+
+### `kralonur/hp-charge-limit-rs` WMI / ACPI Method
+- **Repository**: `https://github.com/kralonur/hp-charge-limit-rs` (Rust, Linux & Windows; also packaged on Arch AUR).
+- **How it works**:
+  - Windows backend: calls HP's BIOS WMI class `root\WMI:hpqBIntM` (standard HP BIOS WMI GUID `5FB7F034-2C63-45e9-BE91-3D44E2C707E4`).
+  - Linux backend: uses the **`acpi_call` kernel module** (`/proc/acpi/call`, already installed on this machine via `acpi_call-dkms`) plus ACPICA/`iasl` to invoke the matching ACPI/WMI BIOS method directly.
+  - Community/upstream reports document diagnostic readback command type `0x2B` and firmware charge-switch states such as `auto` (`0`), `hold` (`0x0300`), and `inhibit` (`0x0500`) — designed to pause charging at a target upper threshold (e.g. 80%) and optionally retain off-state charge inhibition across shutdown on compatible firmware (primarily validated on Victus/Omen boards).
+- **Important caveat for `8A28`**:
+  - Consumer Envy firmware does not universally implement the `inhibit`/`hold` WMI command.
+  - Run read-only diagnostics (`hp-charge-limit-rs diagnose`) first; compatible calls are safely refused if unsupported.
+  - Revert to firmware defaults anytime with `hp-charge-limit-rs set auto`.
+- **Fallback in this repo**: [scripts/test_charge_limit.sh](../scripts/test_charge_limit.sh) tests toggling `EC0[0x2A]` bit 7 (`BCLC=0x80`). Only test when discharging or charging **below ~90% on AC** (at 100% `Full`, `BAT1/status` will not indicate whether charging was inhibited). Prefer BIOS `F.37` Adaptive Battery Optimizer and `hp-charge-limit-rs diagnose` before manual EC writes.

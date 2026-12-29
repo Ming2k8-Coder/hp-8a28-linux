@@ -1,0 +1,164 @@
+<?xml version="1.0"?>
+
+<!--
+EXPERIMENTAL — measure idle/active PkgWatt with `sudo turbostat` before enabling!
+
+Platform config draft for Intel Energy Optimizer (intel_lpmd 0.1.1-11)
+Target: Intel Core i5-1230U (Alder Lake-UP4, Family 6, Model 154, Stepping 4)
+        HP ENVY x360 13-bf0xxx (Board 8A28), ACPI pm_profile=2 (Mobile)
+
+Verified CPU topology (`lscpu -e` and sysfs cluster_cpus_list):
+  CPUs 0-1  : P-core 0 (HT, max 4400 MHz, L2 cluster 0)
+  CPUs 2-3  : P-core 1 (HT, max 4400 MHz, L2 cluster 1)
+  CPUs 4-7  : E-cores  (4x, max 3300 MHz, L2 cluster 2)
+  CPUs 8-11 : E-cores  (4x, max 3300 MHz, L2 cluster 3)
+
+Schema matches /etc/intel_lpmd/intel_lpmd_config.xml and `man 5 intel_lpmd_config.xml`.
+Do NOT copy to /etc/intel_lpmd/intel_lpmd_config_F6_M154.xml without A/B testing:
+  1. Record baseline PkgWatt with `intel_lpmd` stopped/no-op.
+  2. Copy this file to /etc/intel_lpmd/intel_lpmd_config_F6_M154.xml.
+  3. Test in foreground with debug logging (pass no-daemon and loglevel=debug options).
+  4. Re-measure PkgWatt and check desktop responsiveness (Hyprland / Wayland).
+
+KNOWN ISSUE (intel_lpmd 0.1.1 README, Mode=0):
+  If intel_lpmd crashes or is SIGKILLed while confining CPUs, systemd slices
+  remain restricted until cleared or rebooted. Recover with systemctl
+  set-property (with the runtime flag) clearing AllowedCPUs= on system.slice,
+  user.slice, and machine.slice.
+-->
+
+<Configuration>
+	<!--
+		CPU format example: 1,2,4..6,8-10
+		Explicitly pinned to the 8 Gracemont E-cores (CPUs 4-11) on i5-1230U.
+	-->
+	<lp_mode_cpus>4-11</lp_mode_cpus>
+
+	<!--
+		Mode values
+		-1: No cpuset mechanism (default; logs/applies non-cpuset settings only).
+		 0: Cgroup v2 (sets AllowedCPUs= on system/user/machine systemd slices).
+		 1: Cgroup v2 isolate (cpuset.cpus.exclusive partition).
+		 2: CPU idle injection.
+	-->
+	<Mode>0</Mode>
+
+	<!--
+		Default behavior per power-profiles-daemon profile:
+		-1: force off (never enter Low Power Mode)
+		 0: auto (opportunistic Low Power Mode enter/exit)
+		 1: force on (always stay in Low Power Mode)
+		 2: process preconfig mode (process-cpuset policy only)
+	-->
+	<PerformanceDef>-1</PerformanceDef>
+	<BalancedDef>0</BalancedDef>
+	<PowersaverDef>1</PowersaverDef>
+
+	<!--
+		HFI hints are disabled here; Alder Lake-UP4 may not expose HFI LPM hints.
+		NOTE: WLTHintEnable and WLTProxyEnable are mutually exclusive with the
+		utilization monitor (see `man 5 intel_lpmd_config.xml`).
+		Keep both 0 when using util_entry_threshold/util_exit_threshold below.
+	-->
+	<HfiLpmEnable>0</HfiLpmEnable>
+	<WLTHintEnable>0</WLTHintEnable>
+	<WLTProxyEnable>0</WLTProxyEnable>
+	<HfiSuvEnable>0</HfiSuvEnable>
+
+	<!--
+		System utilization threshold to enter LP mode (0-100).
+		Enter LPM when overall system utilization is <= 10%.
+	-->
+	<util_entry_threshold>10</util_entry_threshold>
+
+	<!--
+		Busiest CPU utilization threshold to exit LP mode (0-100).
+		Exit LPM when any active LP-mode CPU exceeds 95%.
+	-->
+	<util_exit_threshold>95</util_exit_threshold>
+
+	<!--
+		System utilization hysteresis to exit LP mode (0-100).
+		Once in LPM, stay until system util exceeds 10% + 5% = 15%
+		(or any LP CPU exceeds util_exit_threshold).
+	-->
+	<util_exit_hysteresis>5</util_exit_hysteresis>
+
+	<!--
+		Debounce / hysteresis timers (listed under "Currently unimplemented options"
+		in intel_lpmd_config.xml(5) for 0.1.1; kept at 0 for schema parity).
+	-->
+	<EntryDelayMS>0</EntryDelayMS>
+	<ExitDelayMS>0</ExitDelayMS>
+	<EntryHystMS>0</EntryHystMS>
+	<ExitHystMS>0</ExitHystMS>
+
+	<!--
+		Ignore ITMT setting during LP-mode enter/exit.
+		0: disable ITMT upon LP-mode enter and re-enable on exit
+		1: do not touch ITMT setting
+		Note: /proc/sys/kernel/sched_itmt_enabled is absent on this kernel build,
+		so keep 1 to avoid unnecessary writes/warnings.
+	-->
+	<IgnoreITMT>1</IgnoreITMT>
+
+	<!--
+		Intel Pstate Mode
+		0: active (default; matches current system state)
+		1: passive
+	-->
+	<IntelPstateMode>0</IntelPstateMode>
+
+	<!--
+		Optional alternative (do NOT mix with utilization thresholds above):
+		To experiment with software WLT proxy (matching intel_lpmd_config_F6_M170.xml),
+		clear <util_entry_threshold>/<util_exit_threshold>, set <WLTHintEnable>1</WLTHintEnable>
+		and <WLTProxyEnable>1</WLTProxyEnable>, and uncomment a <States> block like:
+
+		<States>
+			<CPUFamily> 6 </CPUFamily>
+			<CPUModel> 154 </CPUModel>
+			<CPUConfig> * </CPUConfig>
+			<State>
+				<ID> 1 </ID>
+				<Name> WLT_IDLE </Name>
+				<WLTType> 0 </WLTType>
+				<EPP> 255 </EPP>
+				<EPB> 15 </EPB>
+				<MinPollInterval>2000</MinPollInterval>
+				<ITMTState> -1 </ITMTState>
+				<IRQMigrate> -1 </IRQMigrate>
+			</State>
+			<State>
+				<ID> 2 </ID>
+				<Name> WLT_BATTERY_LIFE </Name>
+				<WLTType> 1 </WLTType>
+				<EPP> 178 </EPP>
+				<EPB> 6 </EPB>
+				<MinPollInterval>2000</MinPollInterval>
+				<ITMTState> -1 </ITMTState>
+				<IRQMigrate> -1 </IRQMigrate>
+			</State>
+			<State>
+				<ID> 3 </ID>
+				<Name> WLT_SUSTAINED </Name>
+				<WLTType> 2 </WLTType>
+				<EPP> 64 </EPP>
+				<EPB> 6 </EPB>
+				<MinPollInterval>2000</MinPollInterval>
+				<ITMTState> -1 </ITMTState>
+				<IRQMigrate> -1 </IRQMigrate>
+			</State>
+			<State>
+				<ID> 4 </ID>
+				<Name> WLT_BURSTY </Name>
+				<WLTType> 3 </WLTType>
+				<EPP> 64 </EPP>
+				<EPB> 4 </EPB>
+				<MinPollInterval>2000</MinPollInterval>
+				<ITMTState> -1 </ITMTState>
+				<IRQMigrate> -1 </IRQMigrate>
+			</State>
+		</States>
+	-->
+</Configuration>

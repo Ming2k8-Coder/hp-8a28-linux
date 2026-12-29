@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: CC0-1.0
+# /usr/share/libcamera/ipa/simple/hi556.yaml
+# Tuning file for SK Hynix Hi-556 (hi556, INT3537:00) on libcamera 0.7.2 simple SoftISP.
+# Validated algorithms in ipa_soft_simple.so 0.7.2: BlackLevel, Awb, Ccm, Adjust, Agc.
+#
+# Notes:
+# - blackLevel: 4096 = 64 at 10-bit (64 << 6), matching upstream libcamera
+#   CameraSensorHelperHi556 measured black level (per libcamera patch series).
+# - CCM is intentionally omitted/commented until measured with a ColorChecker chart
+#   (uncalibrated identity CCM wastes CPU/GPU cycles per libcamera uncalibrated.yaml).
+# - Adjust enables Gamma (2.2), Contrast (1.0), and Saturation (1.0) controls.
+# - This file cannot replace CameraSensorHelperHi556 in libcamera itself:
+#   without upgrading to a libcamera build that registers CameraSensorHelperHi556,
+#   IPASoft still prints "Failed to create camera sensor helper for hi556" and
+#   treats raw analogue_gain codes (0..240) literally instead of 1 + code/16 (1x..16x).
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel:
+      blackLevel: 4096
+  - Awb:
+  # - Ccm:
+  #     ccms:
+  #       - ct: 6500
+  #         ccm: [ 1, 0, 0,
+  #                0, 1, 0,
+  #                0, 0, 1]
+  - Adjust:
+  - Agc:
+...

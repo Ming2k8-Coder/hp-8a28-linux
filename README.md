@@ -1,40 +1,58 @@
-# HP Envy x360 13-bf0xxx (Board `8A28`) Linux Support
+# HP Envy x360 13-bf0xxx (Board `8A28`, `Woodford`) Linux Support & Optimization
 
-Hardware:
-- **Model**: HP ENVY x360 2-in-1 Laptop 13-bf0xxx
-- **Board ID**: `8A28`
-- **Audio Codec**: Realtek ALC245 (`0x10ec0245`, Subsystem `0x103c8a28`)
+Community reverse-engineering documentation, kernel patch references, hardened daemons, and verified configs for running Linux smoothly on the **HP ENVY x360 2-in-1 Laptop 13-bf0xxx**.
 
-## Features to Integrate
-1. **Audio Mute & Mic Mute LEDs** (ALC245 GPIO/COEF or EC/WMI)
-2. **Thermal / Power Profiles** (`TMOD`, `PMOD`, `ODVX`)
-3. **Tablet / On-table Mode** (`TABM`, `ONTB`, `INT33D2` / `INT33D3`)
-4. **Keyboard Backlight** (`KBBT`, `KBLS`, `KBBO`)
+## Hardware Profile
+- **Model / Board**: HP ENVY x360 2-in-1 Laptop 13-bf0xxx (Board ID `8A28`, codename `Woodford`, BIOS `F.37`)
+- **CPU / GPU**: Intel Core i5-1230U (Alder Lake-UP4, `F6_M154`, 2P `0-3` + 8E `4-11`) / Intel Iris Xe (`8086:46aa`, `i915` GuC+HuC, VA-API H.264/HEVC/VP9/AV1)
+- **Display**: 2880×1800@60 OLED (`eDP-1`, 10-bit `XRGB2101010`)
+- **Audio**: Intel SOF (`sof-audio-pci-intel-tgl`) + Realtek ALC245 (`10ec:0245`, SSID `103c:8a28`) + dual I2C Cirrus Logic CS35L41 (`CSC3551:00`)
+- **Camera**: Intel IPU6 (`8086:465d`) + SK Hynix `hi556` (`INT3537:00`) via `libcamera` SoftISP *(IR `OVTI00AB` / `TXNW3643` unsupported upstream)*
+- **Touch / Stylus**: Intel Touch Host Controller (`8086:51d0`, `ithc` in-tree on `linux-surface`) + Synaptics `SYNA32CF` touchpad
+- **Sensors**: Intel ISH (`iio:device0..5`: `gravity`, `relative_orientation`, `gyro_3d`, `als`, `accel_3d`, `hinge`)
 
-## Findings
+## Reverse-Engineering Reports
+- [re_audio_led.md](re_audio_led.md) — `snd-hda-codec-alc269.ko` disassembly (`103c:8a28` → fixup `285`, COEF `0x0b` mask `0x0c`, GPIO 0 active-high, zero-compile `hda_model=103c:8e60` safety proof).
+- [re_thermal_power_wmi.md](re_thermal_power_wmi.md) — `hp-wmi.ko` disassembly (`platform_profile` `-EINVAL` bug, `fan*_input=0`, `event_id 0x20001`), thermal/RAPL/C-state/ASPM/`s2idle`/DNS/cmdline audit.
+- [re_camera_ipu6.md](re_camera_ipu6.md) — `hi556` capture measurements, `hi556.yaml` SoftISP black-level fix (`4096`), `v4l2-relayd` caps & sandbox traps (`LimitNPROC=1`, `dma_heap`/`udmabuf`), PipeWire/WebRTC routing.
+- [re_input_2in1.md](re_input_2in1.md) — `ithc` touch/stylus capabilities, `event25` vs `event17` `SW_TABLET_MODE` conflict, scaled ALS curve, Hyprland/OLED/Caelestia audit.
 
-### 1. Audio & Mic Mute LEDs (ALC245 `0x10ec0245`, Subsystem `0x103c8a28`)
-- **Mic Mute LED**: Controlled via **ALC245 `GPIO 0` (`0x01`)** (active-high: `SET_GPIO_DATA 0x01` = ON, `0x00` = OFF).
-- **Speaker Mute LED**: Not on HDA GPIO 0..2, standard COEFs (`0x0b`, `0x10`, `0x19`), or VREF (`0x18..0x21`). Likely controlled via EC or PCH GPIO (TBD).
+## Patches & Technical Notes
+- [patches/alc269-hp-8a28-mute-leds.patch](patches/alc269-hp-8a28-mute-leds.patch) — Verified Linux 7.3 reference patch for `sound/hda/codecs/realtek/alc269.c` (COEF `0x0b` + GPIO 0 active-high + CS35L41 chain; pending live COEF `0x0b` confirmation).
+- [patches/hi556-camera-notes.md](patches/hi556-camera-notes.md) — `hi556.ko` controls/fwnode gap (`0x009a0922`, rotation), `CameraSensorHelperHi556`, `video_nr=42` boot-race fix, `v4l2-relayd` & `privacy_led` notes.
+- [patches/hp-wmi-8a28-notes.md](patches/hp-wmi-8a28-notes.md) — `hp-wmi.c` legacy `0x4c` & `hwmon` patch notes, BIOS `F.37` Adaptive Battery Optimizer vs `hp-charge-limit-rs` (`acpi_call`).
 
-### 2. Keyboard Backlight
-- EC0 `0xA1`: acts as an enable/gate bit (`0x00` = off, `0x01` = on) **only when the EC backlight mode is already enabled via the Fn key** (bright or dim). Toggling `0xA1` off (`0x00`) and back on (`0x01`) works, and re-enables it at the dim level. When the Fn key state is OFF, writing `0x01` alone does not turn it on.
+## Ready-to-Deploy Configs
+- **Camera (`configs/camera/`)**: `v4l2loopback.modprobe.conf` (`video_nr=42`, `exclusive_caps=1`, `"Virtual Camera"`), `v4l2-relayd.conf`, `v4l2-relayd-override.conf`, `hi556.yaml` (verified on `libcamera 0.7.2`).
+- **Systemd (`configs/systemd/`)**: `hp-8a28-micmute-led.service` (hardened `CAP_SYS_RAWIO` unit for Mic Mute LED daemon).
+- **Thermal (`configs/thermal/`)**: `intel_lpmd_config_F6_M154.xml` (*experimental* Alder Lake-UP4 P-core `0-3` / E-core `4-11` config — measure with `turbostat` before enabling).
+- **Desktop (`configs/desktop/`)**: `journald-size.conf`, `bluetooth-main.conf.snippet`, `firefox-vaapi-user.js`.
 
-### 3. Tablet Mode / Hinge / On-Table (ACPI + ISH)
-- **EC0**: `KBLS` (`0x26` bit 0, Slate/Notebook), `TABM` (`0x26` bit 3), `ONTB` (`0x27`)
-- **ACPI**: `HIDD.VGBS`, `ROLK` (`Notify 0xCC/0xCD`), `INT33D2` / `INT33D3`
-- **Intel ISH**: `iio:device0..5` (`HID-SENSOR-INT-020b` Hinge Angle, ALS, Accel, Gyro)
+## Scripts
+- [scripts/apply_system_optimizations.sh](scripts/apply_system_optimizations.sh) — Safe, backup-first root installer for all proven system fixes.
+- [scripts/mic_mute_led_sync.py](scripts/mic_mute_led_sync.py) — Zero-polling, resume-safe Mic Mute LED daemon (`alsactl monitor` + `logind` `PrepareForSleep` + RMW on ALC245 GPIO 0 `0x01`).
+- [scripts/test_spk_mute_coef.sh](scripts/test_spk_mute_coef.sh) — Safe RMW `hda-verb` test for Speaker Mute LED (COEF `0x0b` mask `0x0c` / `0x07` / `0x34`).
+- [scripts/check_s2idle_and_power.sh](scripts/check_s2idle_and_power.sh) — Read-only telemetry check (temps, PPD/EPP, RAPL, C-states, LPI/S0ix, ASPM, NVMe APST, Wi-Fi PS, battery health, DNS/Tailscale).
+- Earlier research/test helpers: `ec_diff.sh`, `watch_ec.sh`, `watch_ec_diff.sh`, `watch_tablet_hinge.sh`, `hypr_tablet_mode.sh`, `expose_hi556_v4l2.sh`, `test_charge_limit.sh`, `test_hda_led.sh`, `test_hda_coef_led.sh` *(superseded by `test_spk_mute_coef.sh`)*, `test_hda_vref_led.sh`, `test_kbd_backlight.sh`, `toggle_kbd_backlight.sh`.
 
-### 4. Thermal / Power Profiles
-- **EC0**: `TMOD` (`0x29` bits 0..2), `PMOD` (`0x26` bits 5..7)
-- **ACPI**: `IETM.ODVX` (`ssdt.dsl`), `hp-wmi` (`platform-profile`, `hwmon`)
-
-### 5. Camera Privacy (`WCCD` / `INT3537`)
-- `INT3537_00::privacy_led` already exposed in `/sys/class/leds/`
-- `WCCD` (`Notify 0xE0`) in `dsdt.dsl`
-
-## Testing Audio/Mic Mute LEDs
-Run the HDA GPIO/LED test script with `sudo`:
+## Quick Start
 ```bash
-sudo ./scripts/test_hda_led.sh
+# 1. Apply proven root-level optimizations (with backup under /var/backups/hp-8a28-opt-*)
+sudo bash scripts/apply_system_optimizations.sh
+
+# 2. Test Speaker Mute LED (F6) safely with read-modify-write COEF test
+sudo bash scripts/test_spk_mute_coef.sh
+# If COEF 0x0b 0x08/0x04 toggles F6, enable zero-compile fix (preserves CS35L41 amps):
+# echo 'options snd_sof_intel_hda_generic hda_model=103c:8e60' | sudo tee /etc/modprobe.d/alsa-hp-led.conf
+
+# 3. Check power, thermal, and S0ix sleep residency
+sudo bash scripts/check_s2idle_and_power.sh
 ```
+
+## Key Hardware Discoveries
+- **Mic Mute LED (F8)**: Confirmed on **ALC245 `GPIO 0` (`0x01`)**, active-high (`SET_GPIO_DATA 0x01` = ON, `0x00` = OFF, `micmute_led_polarity = 0`).
+- **Speaker Mute LED (F6)**: All ALC245 HP fixups use **COEF `0x0b` mask `0x0c`** (`0x08`/`0x04`). The earlier `test_hda_coef_led.sh` wrote `0x7770`/`0x4000` (bits 2 & 3 = `0`).
+- **S0ix Sleep (`s2idle`)**: Achieves **~99.997%** hardware low-power idle residency (`522.02s / 522.04s`) — keep `[s2idle]`, do **not** force `deep`.
+- **Keyboard Backlight**: EC0 `0xA1` acts as an enable/gate bit (`0x00`/`0x01`) only when Fn backlight mode is already enabled.
+- **Tablet Mode / Hinge**: EC0 `KBLS` (`0x26` bit 0), `TABM` (`0x26` bit 3), `ONTB` (`0x27`). Verify `evtest /dev/input/event17` vs `event25` physically before trusting `intel_hid`.
+- **Camera Privacy LED**: `INT3537_00::privacy_led` exposed in `/sys/class/leds/` (`root:video 0664`, software indicator).

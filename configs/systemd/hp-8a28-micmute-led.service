@@ -1,0 +1,61 @@
+# System service for HP ENVY x360 13-bf0xxx (103c:8a28) Mic Mute LED sync.
+#
+# Why a system unit instead of a user unit:
+#   In Arch's Linux 7.3.6 kernel (`CONFIG_SND_DEBUG_VERBOSE` disabled),
+#   `hda_hwdep_open()` enforces `capable(CAP_SYS_RAWIO)` on `/dev/snd/hwC0D0`,
+#   returning `-EACCES` even when ACLs grant read/write access.
+#   Running a tightly sandboxed system service avoids granting `setcap` on
+#   `/usr/bin/hda-verb` and works across login screens, TTYs, and all users.
+#
+# Install:
+#   sudo install -Dm755 scripts/mic_mute_led_sync.py /usr/local/bin/mic_mute_led_sync.py
+#   sudo install -Dm644 configs/systemd/hp-8a28-micmute-led.service /etc/systemd/system/hp-8a28-micmute-led.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now hp-8a28-micmute-led.service
+#
+# Note:
+#   `--backend alsa` tracks ALSA `Dmic0 Capture Switch` (0% CPU, zero user-session
+#   coupling). Software-only mute on Bluetooth/USB/virtual PipeWire sources does
+#   not toggle `Dmic0 Capture Switch`.
+
+[Unit]
+Description=HP ENVY x360 (103c:8a28) ALC245 GPIO 0 Mic Mute LED Sync
+Documentation=https://github.com/torvalds/linux/blob/master/sound/hda/codecs/realtek/alc269.c
+After=sound.target dbus.service systemd-logind.service
+Wants=dbus.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/mic_mute_led_sync.py --backend alsa --device /dev/snd/hwC0D0 --node 0x01 --gpio-bit 0 --card 0 --control "Dmic0 Capture Switch"
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=77
+
+# Keep only CAP_SYS_RAWIO (required by hda_hwdep_open). Do NOT enable
+# PrivateUsers=yes, as capable() checks the initial user namespace.
+CapabilityBoundingSet=CAP_SYS_RAWIO
+NoNewPrivileges=yes
+DevicePolicy=closed
+DeviceAllow=char-alsa rw
+
+# Filesystem, network, and syscall hardening
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
