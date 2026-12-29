@@ -194,3 +194,21 @@ Blacklisting `hp_wmi` silences the `platform_profile` and `event_id 0x20001` (`1
   - `_Q37`: AC/Battery change (`0x03`)
   - `_Q47`/`_Q51`: Intel DTT/IPF update (`IETM 0x88`)
   - `_Q4A`: Emits `WEI1 = 0x00020001` (`131073` — source of `hp_wmi: Unknown event_id - 131073`)
+
+---
+
+## Verified `EC0` Fan Register Map & Write Test (`2026-12-29`)
+
+| Offset | Bits | Name | Observed Value | Notes |
+| --- | --- | --- | --- | --- |
+| `0x0E` | `0..7` | `SADP` | `0x00` | AC adapter status/type |
+| `0x0F` | bit `0` | `FANE` | `1` | Fan enable flag |
+| `0x11` | `0..7` | **`FRPM`** | `0x1A` (26) / `0x00` | **Real readable fan RPM** (`×100` RPM → `2,600 RPM`) |
+| `0x12` | `0..7` | **`FNMX`** | `0x34` (52) | **Max fan RPM** (`~5,200 RPM`) |
+| `0x13` | `0..7` | `FNMN` | `0x2E` (46) | Min/threshold reference |
+| `0x14` | `0..7` | `FWPM` | `0xFF` | AUTO mode; **live write test (`0x64`, `0x34`, `0x00`) with `ec_sys write_support=1` did NOT force manual fan spin-up** — keep at `0xFF` (AUTO). |
+| `0x16..0x1B` | `0..7` | `CPTV..HDTV` | `0xFF` | Unused/unpopulated on `8A28` |
+| `0x24` | `0..7` | `TDPV` | `0x28` (40) | EC TDP value |
+| `0x26` | bit `0/3/5..7` | `KBLS`/`TABM`/`PMOD` | `0x01` | Slate/tablet/power mode |
+| `0x28` | bit `0/1` | `INBG`/`ONTB` | `0x46` | In-bag / On-table flags |
+| `0x29` | bits `0..2` | `TMOD` | `0x41` (`1`) | Active thermal mode (`balanced`) |
