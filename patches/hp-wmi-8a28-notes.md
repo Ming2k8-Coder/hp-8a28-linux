@@ -212,3 +212,16 @@ Blacklisting `hp_wmi` silences the `platform_profile` and `event_id 0x20001` (`1
 | `0x26` | bit `0/3/5..7` | `KBLS`/`TABM`/`PMOD` | `0x01` | Slate/tablet/power mode |
 | `0x28` | bit `0/1` | `INBG`/`ONTB` | `0x46` | In-bag / On-table flags |
 | `0x29` | bits `0..2` | `TMOD` | `0x41` (`1`) | Active thermal mode (`balanced`) |
+
+---
+
+## Verified Battery Telemetry in `EC0` (`2026-12-29`)
+
+Linux `BAT1/cycle_count` reports `0`, but the real battery telemetry is readable from `EC0 ERAM`:
+
+| Offset | Type | Name | Verified Live Reading | Meaning |
+| --- | --- | --- | --- | --- |
+| `0x58` | bit `0` / `1` | `ABES` / `ABEA` | `0x43` (`ABES=1`, `ABEA=1`) | Adaptive Battery Optimizer enabled & active |
+| `0xE3..0xEA` | 4× `u16` LE | `BCV1..BCV4` | `[4223, 4223, 0, 0]` | Individual cell voltages in mV (2S pack balanced to 0 mV) |
+| `0xFD..0xFE` | `u16` LE | `CYC0` | `283` | Real battery cycle count |
+| `CMD 0x2C` | WMI | `GTCS`/`STCS` | — | Battery maintenance/storage mode (`EC0.MBMS`/`STMS`) |
