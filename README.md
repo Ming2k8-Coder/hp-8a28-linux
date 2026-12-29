@@ -52,7 +52,7 @@ sudo bash scripts/check_s2idle_and_power.sh
 - **One-line zero-compile fix (both LEDs + dual CS35L41 amps)**: `options snd_sof_intel_hda_generic hda_model=103c:8be5` (reuses upstream fixup `360` `ALC245_FIXUP_CS35L41_MUTE_MICMUTE` → `285` `cs35l41_fixup_i2c_two`; exposes native `hda::mute` and `hda::micmute`).
 - **S0ix Sleep (`s2idle`)**: Achieves **~99.997%** hardware low-power idle residency (`522.02s / 522.04s`) — keep `[s2idle]`, do **not** force `deep`.
 - **Keyboard Backlight**: EC0 `0xA1` acts as an enable/gate bit (`0x00`/`0x01`) only when Fn backlight mode is already enabled.
-- **Tablet Mode / Hinge**: EC0 `KBLS` (`0x26` bit 0), `TABM` (`0x26` bit 3), `ONTB` (`0x27`). Verify `evtest /dev/input/event17` vs `event25` physically before trusting `intel_hid`.
+- **Tablet Mode / Hinge**: **CONFIRMED** — Intel ISH `hinge` (`iio:device5`) reports live **0°–360° angles at 10 Hz** via IIO buffered mode (`buffer/enable=1`, 12 bytes/sample LE `u16`: `hinge`, `screen`, `keyboard`; tested live `97° → 264° → 170°`). Sysfs `in_angl*_raw` returns `0` only because ISH requires the buffer enabled. EC0 also exposes `KBLS` (`0x26` bit 0), `TABM` (`0x26` bit 3), `ONTB` (`0x28` bit 1).
 - **Camera Privacy LED**: `INT3537_00::privacy_led` exposed in `/sys/class/leds/` (`root:video 0664`, software indicator).
 - **EC0 Fan & Thermal (`dsdt.dsl` shared HP template)**:
   - **Working / real on `8A28`**: `FRPM [0x11]` (fan RPM `×100`), `FNMX [0x12]` (`0x34` ≈ `5,200 RPM`), `WPBS [0x21]`, `BCLR/BMNC/BCLC [0x2A]` (`SBCO`/`GBCO` battery control), `KBLS/TABM/PMOD [0x26]`, `INBG/ONTB [0x28]`, `TMOD [0x29]`.
