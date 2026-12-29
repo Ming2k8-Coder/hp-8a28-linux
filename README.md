@@ -54,3 +54,6 @@ sudo bash scripts/check_s2idle_and_power.sh
 - **Keyboard Backlight**: EC0 `0xA1` acts as an enable/gate bit (`0x00`/`0x01`) only when Fn backlight mode is already enabled.
 - **Tablet Mode / Hinge**: EC0 `KBLS` (`0x26` bit 0), `TABM` (`0x26` bit 3), `ONTB` (`0x27`). Verify `evtest /dev/input/event17` vs `event25` physically before trusting `intel_hid`.
 - **Camera Privacy LED**: `INT3537_00::privacy_led` exposed in `/sys/class/leds/` (`root:video 0664`, software indicator).
+- **EC0 Fan & Thermal (`dsdt.dsl` shared HP template)**:
+  - **Working / real on `8A28`**: `FRPM [0x11]` (fan RPM `×100`), `FNMX [0x12]` (`0x34` ≈ `5,200 RPM`), `WPBS [0x21]`, `BCLR/BMNC/BCLC [0x2A]` (`SBCO`/`GBCO` battery control), `KBLS/TABM/PMOD [0x26]`, `INBG/ONTB [0x28]`, `TMOD [0x29]`.
+  - **Unpopulated / locked on `8A28`**: `CPTV..HDTV [0x16..0x1B]` read `0xFF`; `FWPM [0x14]` ignores manual writes (`0x64`, `0x34`, `0x00`) — keep at `0xFF` (AUTO). `0x20008` (`GC11`/`GC27`) gaming WMI fan commands are stubs.
