@@ -14,4 +14,4 @@ Findings verified on kernel 7.3.6-arch1-1-surface:
 +	IPU_SENSOR_CONFIG("OVTI00AB", 1, 400000000),
 
 2) drivers/media/i2c/ov01a10.c (in ov01a10_acpi_ids[]):
-+	{ "OVTI00AB", 0 },
++	{ "OVTI00AB", (uintptr_t)&ov01a1b_cfg },
