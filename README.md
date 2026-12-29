@@ -38,20 +38,18 @@ Community reverse-engineering documentation, kernel patch references, hardened d
 ## Quick Start
 ```bash
 # 1. Apply proven root-level optimizations (with backup under /var/backups/hp-8a28-opt-*)
+#    Includes Camera (video42 + hi556.yaml), native Speaker+Mic Mute LEDs (hda_model=103c:8be5),
+#    Tailscale/systemd-resolved DNS, journald cap, disable no-op intel_lpmd, runtime ASPM powersave.
 sudo bash scripts/apply_system_optimizations.sh
 
-# 2. Test Speaker Mute LED (F6) safely with read-modify-write COEF test
-sudo bash scripts/test_spk_mute_coef.sh
-# If COEF 0x0b 0x08/0x04 toggles F6, enable zero-compile fix (preserves CS35L41 amps):
-# echo 'options snd_sof_intel_hda_generic hda_model=103c:8e60' | sudo tee /etc/modprobe.d/alsa-hp-led.conf
-
-# 3. Check power, thermal, and S0ix sleep residency
+# 2. Check power, thermal, and S0ix sleep residency
 sudo bash scripts/check_s2idle_and_power.sh
 ```
 
 ## Key Hardware Discoveries
-- **Mic Mute LED (F8)**: Confirmed on **ALC245 `GPIO 0` (`0x01`)**, active-high (`SET_GPIO_DATA 0x01` = ON, `0x00` = OFF, `micmute_led_polarity = 0`).
-- **Speaker Mute LED (F6)**: All ALC245 HP fixups use **COEF `0x0b` mask `0x0c`** (`0x08`/`0x04`). The earlier `test_hda_coef_led.sh` wrote `0x7770`/`0x4000` (bits 2 & 3 = `0`).
+- **Mic Mute LED (F8)**: **CONFIRMED** on **ALC245 `GPIO 2` (`0x04`), active-low (`micmute_led_polarity = 1`)** (`0x04` = OFF, `0x00`/`0x01`/`0x02` = ON) — earlier README mistakenly said GPIO 0 active-high.
+- **Speaker Mute LED (F6)**: **CONFIRMED** working via **COEF `0x0b` mask `0x0c`** (`0x08`/`0x04`).
+- **One-line zero-compile fix (both LEDs + dual CS35L41 amps)**: `options snd_sof_intel_hda_generic hda_model=103c:8be5` (reuses upstream fixup `360` `ALC245_FIXUP_CS35L41_MUTE_MICMUTE` → `285` `cs35l41_fixup_i2c_two`; exposes native `hda::mute` and `hda::micmute`).
 - **S0ix Sleep (`s2idle`)**: Achieves **~99.997%** hardware low-power idle residency (`522.02s / 522.04s`) — keep `[s2idle]`, do **not** force `deep`.
 - **Keyboard Backlight**: EC0 `0xA1` acts as an enable/gate bit (`0x00`/`0x01`) only when Fn backlight mode is already enabled.
 - **Tablet Mode / Hinge**: EC0 `KBLS` (`0x26` bit 0), `TABM` (`0x26` bit 3), `ONTB` (`0x27`). Verify `evtest /dev/input/event17` vs `event25` physically before trusting `intel_hid`.

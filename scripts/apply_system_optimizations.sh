@@ -43,12 +43,13 @@ systemctl restart v4l2-relayd.service
 echo "  -> Installed configs, reloaded v4l2loopback (video_nr=42, exclusive_caps=1, Virtual Camera), restarted v4l2-relayd."
 
 echo ""
-echo "=== [2/8] Mic Mute LED (F8) daemon: ALC245 GPIO 0 (0x01) active-high ==="
-install -Dm755 "$SCRIPT_DIR/mic_mute_led_sync.py" /usr/local/bin/mic_mute_led_sync.py
-install -Dm644 "$SYS_DIR/hp-8a28-micmute-led.service" /etc/systemd/system/hp-8a28-micmute-led.service
-systemctl daemon-reload
-systemctl enable --now hp-8a28-micmute-led.service
-echo "  -> Enabled hp-8a28-micmute-led.service (event-driven alsactl monitor + logind resume sync)."
+echo "=== [2/8] Speaker + Mic Mute LEDs (F6 + F8): native hda_model=103c:8be5 ==="
+if systemctl is-enabled hp-8a28-micmute-led.service >/dev/null 2>&1; then
+    systemctl disable --now hp-8a28-micmute-led.service
+fi
+backup_if_exists /etc/modprobe.d/alsa-hp-led.conf
+echo 'options snd_sof_intel_hda_generic hda_model=103c:8be5' > /etc/modprobe.d/alsa-hp-led.conf
+echo "  -> Configured /etc/modprobe.d/alsa-hp-led.conf with hda_model=103c:8be5 (reboot to activate hda::mute & hda::micmute)."
 
 echo ""
 echo "=== [3/8] DNS / Tailscale MagicDNS fix (/etc/resolv.conf -> systemd-resolved stub) ==="

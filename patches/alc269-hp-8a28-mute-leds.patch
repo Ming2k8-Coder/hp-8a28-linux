@@ -1,71 +1,18 @@
-# REFERENCE PATCH (NOT git-am ready; pending live COEF 0x0b confirmation)
-# Target: Linux 7.3+ — sound/hda/codecs/realtek/alc269.c
-# Hardware: HP ENVY x360 13-bf0xxx (Board 8A28 / Woodford, PCI SSID 103c:8a28)
-#           Realtek ALC245 + dual I2C Cirrus Logic CS35L41
-#
-# Status:
-#   - CONFIRMED: Mic Mute LED is ALC245 GPIO 0 (mask 0x01), active-high
-#                -> `spec->micmute_led_polarity = 0`.
-#   - CONFIRMED (from snd-hda-codec-alc269.ko disassembly in 7.3.6-arch1-1-surface):
-#                `103c:8a28` currently maps to fixup 285 (`ALC287_FIXUP_CS35L41_I2C_2`,
-#                unchained), and `snd_ctl_led` auto-loads via `snd_ctl_request_layer("snd-ctl-led")`
-#                in `snd_hda_gen_parse_auto_config()` when either LED cdev flag is set.
-#   - PENDING:   Confirm Speaker Mute LED COEF 0x0b bits via `scripts/test_spk_mute_coef.sh`
-#                before compiling or submitting upstream:
-#                  * If on=0x08, off=0x04 -> reuse `alc245_fixup_hp_mute_led_coefbit()` as below.
-#                  * If on=0x08, off=0x00 -> use `alc245_fixup_hp_mute_led_v1_coefbit()`.
-#                  * If inverted (on=0x04, off=0x08) -> set `spec->mute_led_polarity = 1`
-#                    or configure `mute_led_coef.on = 0x04; mute_led_coef.off = 0x08;`.
-#
-# Note on Linux 7.3 `struct snd_pci_quirk`:
-#   When `CONFIG_SND_DEBUG_VERBOSE` is disabled, `name` is compiled out (12-byte entries),
-#   but the `SND_PCI_QUIRK(subvendor, subdevice, xname, value)` macro still takes 4 args.
-# Note on `struct alc_spec` fields (verified against alc269.ko / realtek_lib.ko):
-#   `mute_led_polarity` (+0x1790), `micmute_led_polarity` (+0x1794), and `mute_led_coef`
-#   (+0x17a4..+0x17b0) live directly on `struct alc_spec`, NOT `spec->gen`.
-#   `alc_fixup_hp_gpio_led(codec, action, mute_mask, micmute_mask)` takes `micmute_mask`
-#   as the 4th argument and runs on `HDA_FIXUP_ACT_PRE_PROBE` only.
+--- Upstream Linux 7.3+ patch for sound/hda/codecs/realtek/alc269.c ---
 
----
-# 1) Add enum value next to `ALC245_FIXUP_CS35L41_MUTE_MICMUTE`:
-+	ALC245_FIXUP_HP_8A28_MUTE_MICMUTE_LED,
+CONFIRMED on HP ENVY x360 13-bf0xxx (103c:8a28 / Woodford):
+- Speaker Mute LED (F6): COEF 0x0b mask 0x0c (0x08 / 0x04)
+- Mic Mute LED (F8): ALC245 GPIO 2 (0x04), active-low (micmute_led_polarity = 1)
+  Live test: SET_GPIO_DATA 0x04 -> OFF; 0x00 / 0x01 / 0x02 -> ON.
+- Dual I2C Cirrus Logic CS35L41 smart amps: CSC3551:00.
 
-# 2) Add fixup callback next to `alc245_fixup_cs35l41_mute_micmute()`:
-+/*
-+ * Speaker mute LED via COEF 0x0b (pending live confirmation) and
-+ * active-high mic-mute LED via GPIO 0 (0x01, confirmed on 103c:8a28).
-+ * Matches `alc245_fixup_cs35l41_mute_micmute()` except GPIO 0 active-high
-+ * instead of GPIO 2 active-low.
-+ */
-+static void alc245_fixup_hp_8a28_mute_micmute_led(struct hda_codec *codec,
-+						  const struct hda_fixup *fix,
-+						  int action)
-+{
-+	struct alc_spec *spec = codec->spec;
-+
-+	/* Sets COEF 0x0b, mask 0x0c, on 0x08, off 0x04, mute_led_polarity = 0
-+	 * and calls snd_hda_gen_add_mute_led_cdev(codec, coef_mute_led_set).
-+	 * If scripts/test_spk_mute_coef.sh shows off=0x00 or inverted polarity,
-+	 * replace with alc245_fixup_hp_mute_led_v1_coefbit() or set
-+	 * spec->mute_led_coef.{idx,mask,on,off} / spec->mute_led_polarity directly.
-+	 */
-+	alc245_fixup_hp_mute_led_coefbit(codec, fix, action);
-+
-+	if (action == HDA_FIXUP_ACT_PRE_PROBE)
-+		spec->micmute_led_polarity = 0; /* active-high: GPIO 0 = 1 -> ON */
-+	alc_fixup_hp_gpio_led(codec, action, 0, 0x01);
-+}
+No new fixup function is needed! Reuse existing ALC245_FIXUP_CS35L41_MUTE_MICMUTE
+(chained to ALC287_FIXUP_CS35L41_I2C_2), which already configures COEF 0x0b +
+GPIO 2 active-low + both CS35L41 amps.
 
-# 3) Add entry in `alc269_fixups[]` (chains to existing dual-I2C CS35L41 fixup):
-+	[ALC245_FIXUP_HP_8A28_MUTE_MICMUTE_LED] = {
-+		.type = HDA_FIXUP_FUNC,
-+		.v.func = alc245_fixup_hp_8a28_mute_micmute_led,
-+		.chained = true,
-+		.chain_id = ALC287_FIXUP_CS35L41_I2C_2,
-+	},
+In alc269_fixup_tbl[] (sound/hda/codecs/realtek/alc269.c):
+-	SND_PCI_QUIRK(0x103c, 0x8a28, "HP Envy x360 13-bf0xxx", ALC287_FIXUP_CS35L41_I2C_2),
++	SND_PCI_QUIRK(0x103c, 0x8a28, "HP Envy x360 13-bf0xxx", ALC245_FIXUP_CS35L41_MUTE_MICMUTE),
 
-# 4) Update the existing `103c:8a28` entry in `alc269_fixup_tbl[]`:
--	SND_PCI_QUIRK(0x103c, 0x8a28, "HP Envy x360 13-bf0xxx",
--		      ALC287_FIXUP_CS35L41_I2C_2),
-+	SND_PCI_QUIRK(0x103c, 0x8a28, "HP Envy x360 13-bf0xxx",
-+		      ALC245_FIXUP_HP_8A28_MUTE_MICMUTE_LED),
+Immediate zero-compile workaround (reboot after writing):
+  echo 'options snd_sof_intel_hda_generic hda_model=103c:8be5' | sudo tee /etc/modprobe.d/alsa-hp-led.conf
