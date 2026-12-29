@@ -3,25 +3,25 @@
 
 Watches D-Bus net.hadess.PowerProfiles (0% CPU when idle):
 - power-saver:
-    * intel_pstate/no_turbo -> 1 (disable Turbo Boost)
-    * intel_pstate/max_perf_pct -> 50 (aggressive low-power cap)
-    * intel_pstate/hwp_dynamic_boost -> 0
-    * pcie_aspm -> powersave
-    * hp-wmi hwmon pwm1_enable -> 2 (auto)
+    * intel_pstate: no_turbo=1, max_perf_pct=50, hwp_dynamic_boost=0
+    * Iris Xe GPU: rps_max/boost_freq_mhz=300 (RP1)
+    * Intel IPF: workload_type=battery_life, tcc_offset=15 (85°C)
+    * RAPL PL1/PL2: 9W / 12W
+    * pcie_aspm: powersave
     * intel_lpmd_control ON (E-cores 4-11 only)
 - balanced:
-    * intel_pstate/no_turbo -> 0
-    * intel_pstate/max_perf_pct -> 100
-    * intel_pstate/hwp_dynamic_boost -> 0
-    * pcie_aspm -> default
-    * hp-wmi hwmon pwm1_enable -> 2 (auto)
+    * intel_pstate: no_turbo=0, max_perf_pct=100, hwp_dynamic_boost=0
+    * Iris Xe GPU: rps_max/boost_freq_mhz=850 (RP0)
+    * Intel IPF: workload_type=none, tcc_offset=5 (95°C)
+    * RAPL PL1/PL2: 15W / 25W
+    * pcie_aspm: default
     * intel_lpmd_control AUTO
 - performance:
-    * intel_pstate/no_turbo -> 0 (full 4.4 GHz Turbo Boost)
-    * intel_pstate/max_perf_pct -> 100
-    * intel_pstate/hwp_dynamic_boost -> 1
-    * pcie_aspm -> performance
-    * hp-wmi hwmon pwm1_enable -> 0 (max fan, if firmware supports 0x20008/0x27)
+    * intel_pstate: no_turbo=0, max_perf_pct=100, hwp_dynamic_boost=1
+    * Iris Xe GPU: rps_max/boost_freq_mhz=850 (RP0)
+    * Intel IPF: workload_type=sustained, tcc_offset=2 (98°C)
+    * RAPL PL1/PL2: 25W / 29W
+    * pcie_aspm: performance
     * intel_lpmd_control OFF (all 12 threads P+E)
 """
 import glob
@@ -50,6 +50,23 @@ def set_hp_pwm_enable(value: str) -> None:
         write_sysfs(h, value)
 
 
+def set_gpu_max(mhz: str) -> None:
+    for p in (
+        "/sys/class/drm/card1/gt/gt0/rps_max_freq_mhz",
+        "/sys/class/drm/card1/gt/gt0/rps_boost_freq_mhz",
+    ):
+        write_sysfs(p, mhz)
+
+
+def set_rapl(pl1_uw: str, pl2_uw: str) -> None:
+    for base in (
+        "/sys/class/powercap/intel-rapl:0",
+        "/sys/class/powercap/intel-rapl-mmio:0",
+    ):
+        write_sysfs(f"{base}/constraint_0_power_limit_uw", pl1_uw)
+        write_sysfs(f"{base}/constraint_1_power_limit_uw", pl2_uw)
+
+
 def get_profile() -> str:
     try:
         return subprocess.check_output(
@@ -62,11 +79,16 @@ def get_profile() -> str:
 
 
 def apply_profile(profile: str) -> None:
+    ipf = "/sys/bus/pci/devices/0000:00:04.0"
     if profile == "power-saver":
         write_sysfs("/sys/module/pcie_aspm/parameters/policy", "powersave")
         write_sysfs("/sys/devices/system/cpu/intel_pstate/no_turbo", "1")
         write_sysfs("/sys/devices/system/cpu/intel_pstate/max_perf_pct", "50")
         write_sysfs("/sys/devices/system/cpu/intel_pstate/hwp_dynamic_boost", "0")
+        set_gpu_max("300")
+        set_rapl("9000000", "12000000")
+        write_sysfs(f"{ipf}/tcc_offset_degree_celsius", "15")
+        write_sysfs(f"{ipf}/workload_request/workload_type", "battery_life")
         set_hp_pwm_enable("2")
         subprocess.run(
             ["/usr/bin/intel_lpmd_control", "ON"],
@@ -77,6 +99,10 @@ def apply_profile(profile: str) -> None:
         write_sysfs("/sys/devices/system/cpu/intel_pstate/no_turbo", "0")
         write_sysfs("/sys/devices/system/cpu/intel_pstate/max_perf_pct", "100")
         write_sysfs("/sys/devices/system/cpu/intel_pstate/hwp_dynamic_boost", "1")
+        set_gpu_max("850")
+        set_rapl("25000000", "29000000")
+        write_sysfs(f"{ipf}/tcc_offset_degree_celsius", "2")
+        write_sysfs(f"{ipf}/workload_request/workload_type", "sustained")
         write_sysfs("/sys/module/pcie_aspm/parameters/policy", "performance")
         set_hp_pwm_enable("0")
         subprocess.run(
@@ -88,6 +114,10 @@ def apply_profile(profile: str) -> None:
         write_sysfs("/sys/devices/system/cpu/intel_pstate/no_turbo", "0")
         write_sysfs("/sys/devices/system/cpu/intel_pstate/max_perf_pct", "100")
         write_sysfs("/sys/devices/system/cpu/intel_pstate/hwp_dynamic_boost", "0")
+        set_gpu_max("850")
+        set_rapl("15000000", "25000000")
+        write_sysfs(f"{ipf}/tcc_offset_degree_celsius", "5")
+        write_sysfs(f"{ipf}/workload_request/workload_type", "none")
         write_sysfs("/sys/module/pcie_aspm/parameters/policy", "default")
         set_hp_pwm_enable("2")
         subprocess.run(

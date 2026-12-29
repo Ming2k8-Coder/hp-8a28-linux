@@ -168,3 +168,29 @@ Blacklisting `hp_wmi` silences the `platform_profile` and `event_id 0x20001` (`1
      - `0x0600` / `0x0700`: `EC0.CMDW(0x45, 0x20)` + `WTSM=1, WPBS=1`
    - `GABO()` (`0x56` read): queries Adaptive Battery Optimizer buffer via `GHWI(0x56, 1)`.
    - `EC0` also exposes `FANG`/`FANW` (`EIDR`/`EIDW`) and `ERRD`/`ERWT` for low-level EC access (use with caution).
+
+---
+
+## Additional Verified Hardware Controls (Sysfs + ACPI, `2026-12-29`)
+
+### Sysfs Knobs (Safe & Immediately Usable)
+- **Intel Iris Xe GPU frequency** (`/sys/class/drm/card1/gt/gt0/rps_{max,boost}_freq_mhz`): `100` (RPn) .. `300` (RP1) .. `850` (RP0) MHz.
+- **Intel IPF `workload_type`** (`/sys/bus/pci/devices/0000:00:04.0/workload_request/workload_type`): `none`, `idle`, `semi_active`, `bursty`, `sustained`, `battery_life`.
+- **RAPL PL1 / PL2** (`/sys/class/powercap/intel-rapl:0/` and `intel-rapl-mmio:0/`): factory `25W`/`20W` PL1, `29W` PL2 (base TDP of i5-1230U is `9W`).
+- **TCC Offset** (`/sys/bus/pci/devices/0000:00:04.0/tcc_offset_degree_celsius`): factory `5` (throttle `95°C`).
+- **USB-C PD** (`/sys/class/typec/port0..1`), **Camera Privacy LED** (`INT3537_00::privacy_led`), **CS35L41 DSP** (`L0`/`R0` `spk-prot`/`spk-cali`/`spk-diag`/`misc`).
+
+### ACPI / WMI Extra Findings (`dsdt.dsl`, `ssdt16.dsl`, `ssdt19.dsl`)
+- **`TMOD` (`EC0[0x29]` bits 0..2) → `ODVP()` / `ODVX[0]` (`ssdt16.dsl`)**: 6 thermal modes (`0..5`) dynamically mapped into Intel DTT/IPF based on `SADP`, `TCLT`, `DCMD`, and `ONTB` (`ODVX[1]`).
+- **`CMD 0x52` (`GGPM`/`SGPM`)**: real BIOS WMI hook (`GHWI(0x52, 1/2)` — platform/GPU power mode).
+- **`CMD 0x3F` (`SPMB`)**: real BIOS WMI hook (`GHWI(0x3F, 2)`).
+- **`GICS`/`SICS` (`0x58`) & `GHTP` (`0x2E`)**: empty stubs.
+- **`EC0._Qxx` event map**:
+  - `_Q11`/`_Q12`: Brightness down/up (`GFX0.DD1F 0x87`/`0x86`)
+  - `_Q15`: Lid + `PMOD` + Camera privacy (`WCCD 0xE0`)
+  - `_Q28`: HP WMI hotkey (`0x04`)
+  - `_Q2A`: Camera shutter (`0x1A`)
+  - `_Q2C`: Thermal hotkey (`0x1D`)
+  - `_Q37`: AC/Battery change (`0x03`)
+  - `_Q47`/`_Q51`: Intel DTT/IPF update (`IETM 0x88`)
+  - `_Q4A`: Emits `WEI1 = 0x00020001` (`131073` — source of `hp_wmi: Unknown event_id - 131073`)
