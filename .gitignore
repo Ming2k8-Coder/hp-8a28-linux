@@ -1,0 +1,4 @@
+acpidump.dat
+*.dat
+*.dsl
+__pycache__/

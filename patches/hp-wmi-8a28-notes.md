@@ -138,3 +138,33 @@ Blacklisting `hp_wmi` silences the `platform_profile` and `event_id 0x20001` (`1
   - Run read-only diagnostics (`hp-charge-limit-rs diagnose`) first; compatible calls are safely refused if unsupported.
   - Revert to firmware defaults anytime with `hp-charge-limit-rs set auto`.
 - **Fallback in this repo**: [scripts/test_charge_limit.sh](../scripts/test_charge_limit.sh) tests toggling `EC0[0x2A]` bit 7 (`BCLC=0x80`). Only test when discharging or charging **below ~90% on AC** (at 100% `Full`, `BAT1/status` will not indicate whether charging was inhibited). Prefer BIOS `F.37` Adaptive Battery Optimizer and `hp-charge-limit-rs diagnose` before manual EC writes.
+
+---
+
+## Verified ACPI / DSDT / SSDT19 Findings (BIOS `F.37`, `2026-12-29`)
+
+1. **No Manual MAX FAN (`0x20008` is stubbed)**:
+   - `GC11` (`0x20008 / 0x11`, `HPWMI_FAN_SPEED_GET_QUERY`): returns empty `Buffer (0x04){}` (always `0` RPM).
+   - `GC27` (`0x20008 / 0x27`, `pwm1_enable = 0` max fan): returns `{ Zero, Zero }` (no-op stub).
+   - Fan curves are controlled solely by the EC via thermal profile (`0x4C` / `EC0[0x29] TMOD`).
+
+2. **Root Cause of `platform_profile: Failed to get profile for handler hp-wmi` (`-EINVAL`)**:
+   - `GTPS` (`0x4C` read) calls `GHWI(0x4C, 1)` and packs extra EC status bits into the same 32-bit DWORD:
+     - bit 8 (`0x0100`): `!EC0.ONTB` (`MSOT`, On-Table)
+     - bit 9 (`0x0200`): `EC0.INBG` (`MSIB`, In-Bag)
+     - bit 10 (`0x0400`): `EC0.DSPI` (`EUDP`)
+     - bit 11 (`0x0800`): `EC0.BTDR` (`PD5P`)
+   - Because the returned `tp` is `>= 0x100` (`> 3`), Linux `hp_wmi_platform_profile_get()` rejects it with `-EINVAL` (missing mask `tp & 0x03`).
+   - `STPS(Arg0)` (`0x4C` write) **is real**: calls `GHWI(0x4C, 2)` and sends `Notify(\_SB.IETM, 0x88)` to Intel DTT/IPF.
+
+3. **Battery Charge Limit / Control (`CMD 0x2B`: `GBCO` / `SBCO` & `CMD 0x56`: `GABO`)**:
+   - `GBCO()` returns `{ status, 4, [GBL0, 0xFF, 0x01, 0x00] }` (current battery control state `0..6`, or `0xFF` if battery absent).
+   - `SBCO(Arg0)` switches on `Arg0 & 0x0F01` and writes EC0 flags directly (fully implemented on `8A28` BIOS `F.37`!):
+     - `0x0000` / `0x0400`: Normal charging (`WACL=0, SBIS=0, SBTC=0, WPBS=0`)
+     - `0x0100`: `WPBS=1` (pause/hold)
+     - `0x0200`: `WACL=1, WPBS=1` (charge limit / AC mode)
+     - `0x0300`: `SBTC=1, WPBS=1` (battery test/calibration)
+     - `0x0500`: `SBIS=1, WPBS=1` (battery inhibit)
+     - `0x0600` / `0x0700`: `EC0.CMDW(0x45, 0x20)` + `WTSM=1, WPBS=1`
+   - `GABO()` (`0x56` read): queries Adaptive Battery Optimizer buffer via `GHWI(0x56, 1)`.
+   - `EC0` also exposes `FANG`/`FANW` (`EIDR`/`EIDW`) and `ERRD`/`ERWT` for low-level EC access (use with caution).
