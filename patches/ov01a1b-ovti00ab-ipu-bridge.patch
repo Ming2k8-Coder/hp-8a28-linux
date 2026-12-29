@@ -1,0 +1,17 @@
+--- Reference Linux kernel patch for HP ENVY x360 13-bf0xxx (8A28) IR camera ---
+Status: UNTESTED on live hardware (OVTI00AB is powered down while idle so
+i2cdetect cannot probe it without INT3472:02 power-on sequencing).
+
+Findings verified on kernel 7.3.6-arch1-1-surface:
+- INT3472:02 (DSC1) binds int3472-discrete and creates regulators for i2c-4.
+- ov01a10.ko already includes OV01A1B support (ov01a10_acpi_ids: OVTI01A0, OVTI01AB),
+  link_freq = 400 MHz (0x17d78400), but is missing HP's ACPI HID "OVTI00AB".
+- ipu-bridge.ko already includes OVTI01A0 and OVTI01AS, but is missing "OVTI00AB".
+- Note: TXNW3643:01 (TI LM3643 IR flood LED) also needs leds-lm3643 enabled.
+
+1) drivers/media/pci/intel/ipu-bridge.c (in ipu_supported_sensors[]):
++	/* Omnivision OV01A1B (HP Envy x360 13-bf0xxx IR) */
++	IPU_SENSOR_CONFIG("OVTI00AB", 1, 400000000),
+
+2) drivers/media/i2c/ov01a10.c (in ov01a10_acpi_ids[]):
++	{ "OVTI00AB", 0 },
